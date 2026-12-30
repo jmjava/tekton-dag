@@ -46,8 +46,8 @@ const (
 	labelStackRun  = "tektondag.io/stackrun"
 	conditionReady = "Ready"
 
-	pipelineStatusRetry   = 15 * time.Second
-	stackNotReadyRetry = 3 * time.Second
+	pipelineStatusRetry = 15 * time.Second
+	stackNotReadyRetry  = 3 * time.Second
 )
 
 // errStackNotReady is returned when a StackRef CR is not visible yet (CI ordering).
