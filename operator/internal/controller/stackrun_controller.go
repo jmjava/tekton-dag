@@ -48,6 +48,7 @@ const (
 
 	pipelineStatusRetry = 15 * time.Second
 	stackNotReadyRetry  = 3 * time.Second
+	phasePending        = "Pending"
 )
 
 // errStackNotReady is returned when a StackRef CR is not visible yet (CI ordering).
@@ -101,10 +102,10 @@ func (r *StackRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		if err != nil {
 			var pending errStackNotReady
 			if errors.As(err, &pending) {
-				if run.Status.Phase != "Pending" || run.Status.PipelineRunName == "" {
+				if run.Status.Phase != phasePending || run.Status.PipelineRunName == "" {
 					_ = r.patchStatus(ctx, &run, func(latest *tektondagv1alpha1.StackRun) {
 						latest.Status.ObservedGeneration = latest.Generation
-						latest.Status.Phase = "Pending"
+						latest.Status.Phase = phasePending
 						meta.SetStatusCondition(&latest.Status.Conditions, metav1.Condition{
 							Type:               conditionReady,
 							Status:             metav1.ConditionFalse,
@@ -162,7 +163,7 @@ func (r *StackRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if err := r.patchStatus(ctx, &run, func(latest *tektondagv1alpha1.StackRun) {
 		latest.Status.PipelineRunName = prName
 		latest.Status.ObservedGeneration = latest.Generation
-		latest.Status.Phase = "Pending"
+		latest.Status.Phase = phasePending
 		meta.SetStatusCondition(&latest.Status.Conditions, metav1.Condition{
 			Type:               conditionReady,
 			Status:             metav1.ConditionFalse,
