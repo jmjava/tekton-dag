@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -45,8 +46,18 @@ const (
 	labelStackRun  = "tektondag.io/stackrun"
 	conditionReady = "Ready"
 
-	pipelineStatusRetry = 15 * time.Second
+	pipelineStatusRetry   = 15 * time.Second
+	stackNotReadyRetry = 3 * time.Second
 )
+
+// errStackNotReady is returned when a StackRef CR is not visible yet (CI ordering).
+type errStackNotReady struct {
+	ref string
+}
+
+func (e errStackNotReady) Error() string {
+	return fmt.Sprintf("stackRef %q not found", e.ref)
+}
 
 // StackRunReconciler creates Tekton PipelineRuns from StackRun specs.
 type StackRunReconciler struct {
@@ -88,6 +99,23 @@ func (r *StackRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if prName == "" {
 		opt, err := r.optionsFromStackRun(ctx, &run)
 		if err != nil {
+			var pending errStackNotReady
+			if errors.As(err, &pending) {
+				if run.Status.Phase != "Pending" || run.Status.PipelineRunName == "" {
+					_ = r.patchStatus(ctx, &run, func(latest *tektondagv1alpha1.StackRun) {
+						latest.Status.ObservedGeneration = latest.Generation
+						latest.Status.Phase = "Pending"
+						meta.SetStatusCondition(&latest.Status.Conditions, metav1.Condition{
+							Type:               conditionReady,
+							Status:             metav1.ConditionFalse,
+							Reason:             "StackNotReady",
+							Message:            pending.Error(),
+							ObservedGeneration: latest.Generation,
+						})
+					})
+				}
+				return ctrl.Result{RequeueAfter: stackNotReadyRetry}, nil
+			}
 			return r.fail(ctx, &run, "InvalidSpec", err.Error())
 		}
 		if opt.ContinueFrom != "" {
@@ -119,8 +147,16 @@ func (r *StackRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 				logger.Error(err, "failed to create PipelineRun")
 				return r.fail(ctx, &run, "CreateFailed", err.Error())
 			}
+			existing := &unstructured.Unstructured{}
+			existing.SetGroupVersionKind(pipeline.PipelineRunGVK)
+			if getErr := r.Get(ctx, types.NamespacedName{Name: run.Name, Namespace: pipelineNamespace(&run)}, existing); getErr != nil {
+				return ctrl.Result{RequeueAfter: stackNotReadyRetry}, nil
+			}
+			if lbl := existing.GetLabels(); lbl == nil || lbl[labelStackRun] != run.Name {
+				return ctrl.Result{RequeueAfter: stackNotReadyRetry}, nil
+			}
 		}
-		prName = pr.GetName()
+		prName = run.Name
 	}
 
 	if err := r.patchStatus(ctx, &run, func(latest *tektondagv1alpha1.StackRun) {
@@ -322,6 +358,9 @@ func (r *StackRunReconciler) optionsFromStackRun(ctx context.Context, run *tekto
 	if run.Spec.StackRef != "" {
 		got := &tektondagv1alpha1.Stack{}
 		if err := r.Get(ctx, types.NamespacedName{Name: run.Spec.StackRef, Namespace: run.Namespace}, got); err != nil {
+			if apierrors.IsNotFound(err) {
+				return opt, errStackNotReady{ref: run.Spec.StackRef}
+			}
 			return opt, fmt.Errorf("stackRef %q: %w", run.Spec.StackRef, err)
 		}
 		stack = got
