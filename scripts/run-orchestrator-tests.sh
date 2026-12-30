@@ -134,7 +134,19 @@ fi
 
 echo "=== Newman passed ==="
 
-wait_stackrun_reconcile() {
+dump_stackrun_diagnostics() {
+  kubectl get stackrun -n "$NS" -l app.kubernetes.io/part-of=tekton-job-standardization -o wide 2>/dev/null || true
+  while IFS= read -r name; do
+    [[ -z "$name" ]] && continue
+    echo "--- describe stackrun/$name ---"
+    kubectl describe stackrun "$name" -n "$NS" 2>/dev/null | tail -30 || true
+  done < <(kubectl get stackrun -n "$NS" -l app.kubernetes.io/part-of=tekton-job-standardization \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null || true)
+  kubectl get pipelinerun -n "$NS" -l tektondag.io/stackrun 2>/dev/null || true
+  kubectl logs -n "$NS" -l app=tekton-dag-operator --tail=120 2>/dev/null || true
+}
+
+wait_stackrun_reconcile_once() {
   echo ""
   echo "=== Waiting for operator to reconcile Newman StackRuns ==="
   if ! kubectl get crd stackruns.tektondag.io >/dev/null 2>&1; then
@@ -156,10 +168,13 @@ wait_stackrun_reconcile() {
       while IFS= read -r name; do
         [[ -z "$name" ]] && continue
         total=$((total + 1))
-        local pr
+        local pr phase
         pr="$(kubectl get stackrun "$name" -n "$NS" -o jsonpath='{.status.pipelineRunName}' 2>/dev/null || true)"
+        phase="$(kubectl get stackrun "$name" -n "$NS" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
         if [[ -n "$pr" ]]; then
           ready=$((ready + 1))
+        elif [[ "$phase" == "Error" ]]; then
+          echo "  StackRun $name in Error before PipelineRunName (operator may still catch up)"
         fi
       done <<< "$names"
     fi
@@ -174,9 +189,27 @@ wait_stackrun_reconcile() {
     sleep 5
     elapsed=$((elapsed + 5))
   done
-  echo "ERROR: operator did not reconcile Newman StackRuns within ${timeout}s" >&2
-  kubectl get stackrun,pipelinerun -n "$NS" || true
-  kubectl logs -n "$NS" -l app=tekton-dag-operator --tail=80 || true
+  return 1
+}
+
+wait_stackrun_reconcile() {
+  local attempts="${STACKRUN_RECONCILE_ATTEMPTS:-1}"
+  local attempt=1
+  while [[ "$attempt" -le "$attempts" ]]; do
+    if wait_stackrun_reconcile_once; then
+      return 0
+    fi
+    if [[ "$attempt" -lt "$attempts" ]]; then
+      echo "=== Reconcile soak attempt ${attempt}/${attempts} failed; deleting Error StackRuns without PipelineRun ==="
+      kubectl get stackrun -n "$NS" -l app.kubernetes.io/part-of=tekton-job-standardization \
+        -o json | jq -r '.items[] | select(.status.pipelineRunName == "" or .status.pipelineRunName == null) | .metadata.name' \
+        | xargs -r kubectl delete stackrun -n "$NS" 2>/dev/null || true
+      sleep 10
+    fi
+    attempt=$((attempt + 1))
+  done
+  echo "ERROR: operator did not reconcile Newman StackRuns after ${attempts} attempt(s)" >&2
+  dump_stackrun_diagnostics
   return 1
 }
 

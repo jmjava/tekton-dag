@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	tektondagv1alpha1 "github.com/jmjava/tekton-dag/operator/api/v1alpha1"
@@ -159,6 +160,27 @@ func TestMapPipelineRunToStackRun(t *testing.T) {
 	}
 	if reqs := mapPipelineRunToStackRun(context.Background(), &unstructured.Unstructured{}); len(reqs) != 0 {
 		t.Fatalf("unlabeled should be empty")
+	}
+}
+
+func TestOptionsFromStackRunMissingStackRefRequeues(t *testing.T) {
+	ns := "tekton-pipelines"
+	s := testScheme(t)
+	cl := fake.NewClientBuilder().WithScheme(s).Build()
+	r := &StackRunReconciler{Client: cl, Scheme: s}
+	run := &tektondagv1alpha1.StackRun{
+		ObjectMeta: metav1.ObjectMeta{Name: "stackrun-pr-wait", Namespace: ns},
+		Spec: tektondagv1alpha1.StackRunSpec{
+			Mode:       tektondagv1alpha1.StackRunModePR,
+			StackRef:   "stack-one",
+			ChangedApp: "demo-fe",
+			PRNumber:   1,
+		},
+	}
+	_, err := r.optionsFromStackRun(context.Background(), run)
+	var pending errStackNotReady
+	if !errors.As(err, &pending) {
+		t.Fatalf("want errStackNotReady, got %v", err)
 	}
 }
 

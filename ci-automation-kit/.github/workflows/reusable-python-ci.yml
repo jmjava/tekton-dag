@@ -1,0 +1,46 @@
+name: reusable python ci
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        description: Python version
+        type: string
+        default: "3.12"
+      working-directory:
+        type: string
+        default: "."
+      install-command:
+        description: Shell command to install deps (after checkout)
+        type: string
+        default: pip install -e .
+      test-command:
+        type: string
+        default: python -m pytest -q
+      timeout-minutes:
+        type: number
+        default: 30
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            ${{ inputs.working-directory }}/requirements*.txt
+            ${{ inputs.working-directory }}/pyproject.toml
+      - name: Install
+        run: ${{ inputs.install-command }}
+      - name: Test
+        run: ${{ inputs.test-command }}

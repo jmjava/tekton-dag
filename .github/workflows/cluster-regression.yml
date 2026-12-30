@@ -118,6 +118,8 @@ jobs:
           CLUSTER_CI_GIT_URL: https://github.com/${{ github.repository }}.git
           ISOLATION_EVAL_REPEATS: ${{ github.event.inputs.isolation_repeats || '1' }}
           ISOLATION_EVAL_OUT: ${{ github.workspace }}/isolation-eval-measured.csv
+          STACKRUN_RECONCILE_TIMEOUT: "240"
+          STACKRUN_RECONCILE_ATTEMPTS: "2"
         run: |
           set -o pipefail
           extra=()

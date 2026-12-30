@@ -1,0 +1,3 @@
+# Add to your global gitignore or ~/.config/jmjava/.gitignore
+.broad_repo_token
+**/broad_repo_token
