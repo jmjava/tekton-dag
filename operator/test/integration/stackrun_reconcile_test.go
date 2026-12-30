@@ -266,6 +266,82 @@ func TestStackRunDomainLifecycle(t *testing.T) {
 	})
 }
 
+func TestStackRunLateStackRefStaysPendingThenCreates(t *testing.T) {
+	ctx := context.Background()
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		GenerateName: "stackrun-late-stack-",
+	}}
+	if err := testClient.Create(ctx, namespace); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = testClient.Delete(ctx, namespace) })
+
+	reconciler := &controller.StackRunReconciler{
+		Client: testClient,
+		Scheme: testScheme,
+	}
+	run := &tektondagv1alpha1.StackRun{
+		ObjectMeta: metav1.ObjectMeta{Name: "late-stack-domain", Namespace: namespace.Name},
+		Spec: tektondagv1alpha1.StackRunSpec{
+			Mode:       tektondagv1alpha1.StackRunModePR,
+			StackRef:   "stack-late",
+			ChangedApp: "demo-fe",
+			PRNumber:   9,
+		},
+	}
+	if err := testClient.Create(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	res, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{
+		Name: run.Name, Namespace: namespace.Name,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.RequeueAfter == 0 {
+		t.Fatal("missing Stack CR must requeue")
+	}
+	got := &tektondagv1alpha1.StackRun{}
+	if err := testClient.Get(ctx, client.ObjectKeyFromObject(run), got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.Phase != "Pending" || got.Status.PipelineRunName != "" {
+		t.Fatalf("late Stack CR status=%#v, want Pending with no PipelineRun", got.Status)
+	}
+	if err := testClient.Get(ctx, client.ObjectKeyFromObject(run), pipelineRun(run.Name, namespace.Name)); err == nil {
+		t.Fatal("PipelineRun created before Stack CR existed")
+	}
+
+	late := &tektondagv1alpha1.Stack{
+		ObjectMeta: metav1.ObjectMeta{Name: "stack-late", Namespace: namespace.Name},
+		Spec: tektondagv1alpha1.StackSpec{
+			Name:      "stack-late",
+			StackFile: "stacks/stack-one.yaml",
+			GitURL:    "https://github.com/example/platform.git",
+			Apps: []tektondagv1alpha1.StackApp{
+				{Name: "demo-fe", Repo: "example/demo-fe", Role: "frontend"},
+			},
+		},
+	}
+	if err := testClient.Create(ctx, late); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{
+		Name: run.Name, Namespace: namespace.Name,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := testClient.Get(ctx, client.ObjectKeyFromObject(run), got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status.PipelineRunName != run.Name || got.Status.Phase != "Pending" {
+		t.Fatalf("after Stack CR appeared status=%#v", got.Status)
+	}
+	if err := testClient.Get(ctx, client.ObjectKeyFromObject(run), pipelineRun(run.Name, namespace.Name)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestInvalidStackRejectedByCRDSchema(t *testing.T) {
 	ctx := context.Background()
 	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "invalid-stack-"}}
