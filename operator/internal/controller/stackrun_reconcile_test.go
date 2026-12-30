@@ -18,9 +18,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
-func prStackRun(name, ns string) *tektondagv1alpha1.StackRun {
+func prStackRun(name string) *tektondagv1alpha1.StackRun {
 	return &tektondagv1alpha1.StackRun{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, UID: types.UID("uid-" + name)},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace, UID: types.UID("uid-" + name)},
 		Spec: tektondagv1alpha1.StackRunSpec{
 			Mode:       tektondagv1alpha1.StackRunModePR,
 			StackRef:   "stack-one",
@@ -88,8 +88,7 @@ func pipelineRunExists(t *testing.T, cl client.Client, name, ns string) bool {
 }
 
 func TestReconcileMissingStackRefStaysPendingAndRequeues(t *testing.T) {
-	ns := "tekton-pipelines"
-	run := prStackRun("stackrun-pr-wait", ns)
+	run := prStackRun("stackrun-pr-wait")
 	r, cl := fakeReconciler(t, []client.Object{run}, interceptor.Funcs{})
 
 	res, err := r.Reconcile(context.Background(), requestFor(run))
@@ -111,20 +110,19 @@ func TestReconcileMissingStackRefStaysPendingAndRequeues(t *testing.T) {
 	if cond == nil || cond.Reason != "StackNotReady" || cond.Status != metav1.ConditionFalse {
 		t.Fatalf("Ready condition=%v", cond)
 	}
-	if pipelineRunExists(t, cl, run.Name, ns) {
+	if pipelineRunExists(t, cl, run.Name, testNamespace) {
 		t.Fatal("must not create a PipelineRun before the Stack CR exists")
 	}
 }
 
 func TestReconcileCreatesPipelineRunAfterLateStackAppears(t *testing.T) {
-	ns := "tekton-pipelines"
-	run := prStackRun("stackrun-pr-late-stack", ns)
+	run := prStackRun("stackrun-pr-late-stack")
 	r, cl := fakeReconciler(t, []client.Object{run}, interceptor.Funcs{})
 
 	if _, err := r.Reconcile(context.Background(), requestFor(run)); err != nil {
 		t.Fatal(err)
 	}
-	if err := cl.Create(context.Background(), sampleStack(ns)); err != nil {
+	if err := cl.Create(context.Background(), sampleStack()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -143,15 +141,14 @@ func TestReconcileCreatesPipelineRunAfterLateStackAppears(t *testing.T) {
 	if got.Status.Phase != phasePending {
 		t.Fatalf("phase=%q want %s", got.Status.Phase, phasePending)
 	}
-	if !pipelineRunExists(t, cl, run.Name, ns) {
+	if !pipelineRunExists(t, cl, run.Name, testNamespace) {
 		t.Fatal("expected PipelineRun after Stack CR appeared")
 	}
 }
 
 func TestReconcileInvalidSpecStillErrors(t *testing.T) {
-	ns := "tekton-pipelines"
 	run := &tektondagv1alpha1.StackRun{
-		ObjectMeta: metav1.ObjectMeta{Name: "stackrun-pr-invalid", Namespace: ns},
+		ObjectMeta: metav1.ObjectMeta{Name: "stackrun-pr-invalid", Namespace: testNamespace},
 		Spec: tektondagv1alpha1.StackRunSpec{
 			Mode: tektondagv1alpha1.StackRunModePR,
 		},
@@ -172,9 +169,8 @@ func TestReconcileInvalidSpecStillErrors(t *testing.T) {
 }
 
 func TestReconcileStackRefAPIErrorFailsClosed(t *testing.T) {
-	ns := "tekton-pipelines"
-	run := prStackRun("stackrun-pr-api-error", ns)
-	r, cl := fakeReconciler(t, []client.Object{run, sampleStack(ns)}, interceptor.Funcs{
+	run := prStackRun("stackrun-pr-api-error")
+	r, cl := fakeReconciler(t, []client.Object{run, sampleStack()}, interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if _, ok := obj.(*tektondagv1alpha1.Stack); ok {
 				return apierrors.NewInternalError(errString("apiserver unavailable"))
@@ -190,17 +186,16 @@ func TestReconcileStackRefAPIErrorFailsClosed(t *testing.T) {
 	if got.Status.Phase != "Error" {
 		t.Fatalf("phase=%q want Error when Stack lookup fails for a reason other than NotFound", got.Status.Phase)
 	}
-	if pipelineRunExists(t, cl, run.Name, ns) {
+	if pipelineRunExists(t, cl, run.Name, testNamespace) {
 		t.Fatal("must not create a PipelineRun after a Stack lookup API error")
 	}
 }
 
 func TestReconcileAdoptsAlreadyExistsPipelineRunWithMatchingLabel(t *testing.T) {
-	ns := "tekton-pipelines"
-	run := prStackRun("stackrun-pr-adopt", ns)
-	existing := pipelineRunObj(run.Name, ns, map[string]string{labelStackRun: run.Name})
+	run := prStackRun("stackrun-pr-adopt")
+	existing := pipelineRunObj(run.Name, testNamespace, map[string]string{labelStackRun: run.Name})
 	hidden := true
-	r, cl := fakeReconciler(t, []client.Object{run, sampleStack(ns), existing}, interceptor.Funcs{
+	r, cl := fakeReconciler(t, []client.Object{run, sampleStack(), existing}, interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if hidden && isPipelineRun(obj) && key.Name == run.Name {
 				return apierrors.NewNotFound(schema.GroupResource{Group: "tekton.dev", Resource: "pipelineruns"}, key.Name)
@@ -236,11 +231,10 @@ func TestReconcileAdoptsAlreadyExistsPipelineRunWithMatchingLabel(t *testing.T) 
 }
 
 func TestReconcileAlreadyExistsForeignPipelineRunRequeues(t *testing.T) {
-	ns := "tekton-pipelines"
-	run := prStackRun("stackrun-pr-foreign", ns)
-	existing := pipelineRunObj(run.Name, ns, map[string]string{labelStackRun: "someone-else"})
+	run := prStackRun("stackrun-pr-foreign")
+	existing := pipelineRunObj(run.Name, testNamespace, map[string]string{labelStackRun: "someone-else"})
 	hidden := true
-	r, cl := fakeReconciler(t, []client.Object{run, sampleStack(ns), existing}, interceptor.Funcs{
+	r, cl := fakeReconciler(t, []client.Object{run, sampleStack(), existing}, interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if hidden && isPipelineRun(obj) && key.Name == run.Name {
 				return apierrors.NewNotFound(schema.GroupResource{Group: "tekton.dev", Resource: "pipelineruns"}, key.Name)
@@ -276,9 +270,8 @@ func TestReconcileAlreadyExistsForeignPipelineRunRequeues(t *testing.T) {
 }
 
 func TestReconcileAlreadyExistsGetFailureRequeues(t *testing.T) {
-	ns := "tekton-pipelines"
-	run := prStackRun("stackrun-pr-get-miss", ns)
-	r, cl := fakeReconciler(t, []client.Object{run, sampleStack(ns)}, interceptor.Funcs{
+	run := prStackRun("stackrun-pr-get-miss")
+	r, cl := fakeReconciler(t, []client.Object{run, sampleStack()}, interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if isPipelineRun(obj) && key.Name == run.Name {
 				return apierrors.NewNotFound(schema.GroupResource{Group: "tekton.dev", Resource: "pipelineruns"}, key.Name)
