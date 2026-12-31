@@ -109,6 +109,84 @@ func TestBuildersMatchGolden(t *testing.T) {
 	}
 }
 
+func paramMap(t *testing.T, u *unstructured.Unstructured) map[string]string {
+	t.Helper()
+	params, found, err := unstructured.NestedSlice(u.Object, "spec", "params")
+	if err != nil || !found {
+		t.Fatalf("params missing: found=%v err=%v", found, err)
+	}
+	out := map[string]string{}
+	for _, p := range params {
+		m, ok := p.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _ := m["name"].(string)
+		val, _ := m["value"].(string)
+		out[name] = val
+	}
+	return out
+}
+
+func TestBuildPRCompileImagesAndDefaults(t *testing.T) {
+	retries := 5
+	u, err := BuildPR(Options{
+		NameSuffix:    "fixed",
+		Namespace:     "tekton-pipelines",
+		StackFile:     "stacks/stack-one.yaml",
+		GitURL:        "https://github.com/jmjava/tekton-dag.git",
+		GitRevision:   "main",
+		ChangedApp:    "demo-fe",
+		PRNumber:      7,
+		MaxRetries:    &retries,
+		CompileImages: map[string]string{"npm": "img:npm", "mirrord": "img:mirrord", "pip": ""},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := paramMap(t, u)
+	if params["app-revisions"] != "{}" {
+		t.Fatalf("app-revisions=%q, want {}", params["app-revisions"])
+	}
+	if params["intercept-backend"] != "mirrord" {
+		t.Fatalf("intercept-backend=%q, want default mirrord", params["intercept-backend"])
+	}
+	if params["compile-image-npm"] != "img:npm" || params["compile-image-mirrord"] != "img:mirrord" {
+		t.Fatalf("compile images=%v", params)
+	}
+	if _, ok := params["compile-image-pip"]; ok {
+		t.Fatal("empty compile image must be omitted")
+	}
+	if params["max-retries"] != "5" {
+		t.Fatalf("max-retries=%q, want 5", params["max-retries"])
+	}
+}
+
+func TestBuildBootstrapOmitsMirrordCompileImage(t *testing.T) {
+	u, err := BuildBootstrap(Options{
+		NameSuffix:    "fixed",
+		StackFile:     "stacks/stack-one.yaml",
+		CompileImages: map[string]string{"npm": "img:npm", "mirrord": "img:mirrord"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := paramMap(t, u)
+	if params["compile-image-npm"] != "img:npm" {
+		t.Fatalf("compile-image-npm=%q", params["compile-image-npm"])
+	}
+	if _, ok := params["compile-image-mirrord"]; ok {
+		t.Fatal("bootstrap must not emit compile-image-mirrord")
+	}
+}
+
+func TestBuildPRContinueRequiresWorkspacePVC(t *testing.T) {
+	_, err := BuildPRContinue(Options{ContinueFrom: "stack-pr-1"})
+	if err == nil {
+		t.Fatal("expected error when workspace PVC is empty")
+	}
+}
+
 func TestBuildPRContinue(t *testing.T) {
 	opt := Options{
 		NameSuffix:        "fixed",
