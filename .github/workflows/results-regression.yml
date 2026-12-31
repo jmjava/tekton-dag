@@ -96,6 +96,8 @@ jobs:
         env:
           CLUSTER_CI_GIT_REVISION: ${{ github.sha }}
           CLUSTER_CI_GIT_URL: https://github.com/${{ github.repository }}.git
+          STACKRUN_RECONCILE_TIMEOUT: "240"
+          STACKRUN_RECONCILE_ATTEMPTS: "2"
         run: |
           set -o pipefail
           bash scripts/run-cluster-ci.sh --skip-isolation 2>&1 | tee cluster-setup.log
