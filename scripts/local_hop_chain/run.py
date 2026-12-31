@@ -19,10 +19,16 @@ APP = Path(__file__).resolve().parent / "app.py"
 CHAIN = ["demo-fe", "release-lifecycle-demo", "demo-api"]
 
 
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+def _reserve_ports(names: list[str]) -> tuple[dict[str, int], list[socket.socket]]:
+    """Hold one unused port per hop so two children cannot claim the same port."""
+    holders: list[socket.socket] = []
+    ports: dict[str, int] = {}
+    for name in names:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
+        ports[name] = int(sock.getsockname()[1])
+        holders.append(sock)
+    return ports, holders
 
 
 def _wait_http(url: str, timeout: float = 8.0) -> None:
@@ -44,7 +50,7 @@ def _python() -> str:
 
 
 def run() -> int:
-    ports = {name: _free_port() for name in CHAIN}
+    ports, holders = _reserve_ports(CHAIN)
     env_base = os.environ.copy()
     env_base["PYTHONPATH"] = os.pathsep.join(
         [
@@ -60,6 +66,9 @@ def run() -> int:
             ("release-lifecycle-demo", "forwarder", f"http://127.0.0.1:{ports['demo-api']}"),
             ("demo-fe", "originator", f"http://127.0.0.1:{ports['release-lifecycle-demo']}"),
         ]
+        for sock in holders:
+            sock.close()
+        holders.clear()
         for name, role, downstream in specs:
             env = env_base.copy()
             env.update(
@@ -97,6 +106,9 @@ def run() -> int:
             body = resp.read().decode("utf-8")
         parsed = json.loads(body)
         print(json.dumps(parsed, indent=2))
+        if parsed.get("app") != "demo-fe":
+            print(f"FAIL: expected demo-fe hop report, got {parsed.get('app')!r}")
+            return 1
         report = evaluate_propagation(
             parsed,
             chain=CHAIN,
@@ -111,6 +123,8 @@ def run() -> int:
         print(format_report(report))
         return 0 if report.ok else 1
     finally:
+        for sock in holders:
+            sock.close()
         for proc in children:
             proc.terminate()
         for proc in children:
