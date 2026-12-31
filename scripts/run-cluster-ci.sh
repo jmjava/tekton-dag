@@ -42,6 +42,10 @@ GIT_REV="${CLUSTER_CI_GIT_REVISION:-${GITHUB_SHA:-$(git rev-parse HEAD)}}"
 GIT_URL_CI="${CLUSTER_CI_GIT_URL:-${GIT_URL:-https://github.com/jmjava/tekton-dag.git}}"
 PHASE2_TIMEOUT="${DAG_VERIFY_TIMEOUT:-420}"
 ISOLATION_OUT="${ISOLATION_EVAL_OUT:-$REPO_ROOT/docs/research/seip/data/isolation-eval-measured-ci.csv}"
+# Match cluster-regression.yml soak. Results regression calls this script and
+# previously inherited the shorter run-orchestrator-tests.sh defaults (90s / 1).
+export STACKRUN_RECONCILE_TIMEOUT="${STACKRUN_RECONCILE_TIMEOUT:-240}"
+export STACKRUN_RECONCILE_ATTEMPTS="${STACKRUN_RECONCILE_ATTEMPTS:-2}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in

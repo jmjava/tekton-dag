@@ -10,6 +10,41 @@ def test_stack_ref_from_file():
     assert stack_ref_from_file("stack-two-vendor.yml") == "stack-two-vendor"
 
 
+def test_stack_yaml_to_cr_uses_filename_when_yaml_name_differs():
+    """stack-two-vendor.yaml declares name: stack-two; StackRuns use the file stem."""
+    from pathlib import Path
+
+    import yaml
+
+    path = Path(__file__).resolve().parents[3] / "stacks" / "stack-two-vendor.yaml"
+    doc = yaml.safe_load(path.read_text())
+    cr = stack_yaml_to_cr(
+        doc, namespace="tekton-pipelines", stack_file="stacks/stack-two-vendor.yaml"
+    )
+    assert cr["metadata"]["name"] == "stack-two-vendor"
+    assert cr["spec"]["name"] == "stack-two"
+    assert cr["spec"]["stackFile"] == "stacks/stack-two-vendor.yaml"
+    sr = build_stackrun(
+        mode="pr",
+        stack_file="stacks/stack-two-vendor.yaml",
+        changed_app="vendor-fe",
+        pr_number=1,
+    )
+    assert sr["spec"]["stackRef"] == cr["metadata"]["name"]
+
+
+def test_stack_yaml_to_cr_single_app_uses_filename_stem():
+    from pathlib import Path
+
+    import yaml
+
+    path = Path(__file__).resolve().parents[3] / "stacks" / "single-app.yaml"
+    doc = yaml.safe_load(path.read_text())
+    cr = stack_yaml_to_cr(doc, stack_file="stacks/single-app.yaml")
+    assert cr["metadata"]["name"] == "single-app"
+    assert cr["spec"]["name"] == "standalone-api"
+
+
 def test_stack_yaml_to_cr_stack_one():
     doc = {
         "name": "stack-one",
