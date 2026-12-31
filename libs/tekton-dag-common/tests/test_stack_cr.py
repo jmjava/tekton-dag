@@ -52,6 +52,47 @@ def test_build_stackrun_sets_stack_ref():
     assert sr["spec"]["mode"] == "bootstrap"
 
 
+def test_build_stackrun_promote_and_continue_fields():
+    sr = build_stackrun(
+        mode="promote",
+        stack_file="stacks/stack-one.yaml",
+        changed_app="demo-fe",
+        release_version="1.2.3",
+        target_environment="staging",
+        require_approval=True,
+        approved_by="alice",
+        continue_from="stackrun-pr-abc",
+        generate_name=True,
+        namespace="team-ns",
+    )
+    assert sr["metadata"]["generateName"] == "stackrun-promote-"
+    assert "name" not in sr["metadata"]
+    assert sr["metadata"]["namespace"] == "team-ns"
+    assert sr["spec"]["releaseVersion"] == "1.2.3"
+    assert sr["spec"]["targetEnvironment"] == "staging"
+    assert sr["spec"]["requireApproval"] is True
+    assert sr["spec"]["approvedBy"] == "alice"
+    assert sr["spec"]["continueFrom"] == "stackrun-pr-abc"
+    assert sr["spec"]["changedApp"] == "demo-fe"
+
+
+def test_build_stackrun_omits_blank_optional_fields():
+    sr = build_stackrun(mode="pr", stack_ref="stack-one", pr_number=9, changed_app="demo-fe")
+    spec = sr["spec"]
+    assert spec["stackRef"] == "stack-one"
+    assert spec["prNumber"] == 9
+    for key in (
+        "continueFrom",
+        "releaseVersion",
+        "targetEnvironment",
+        "requireApproval",
+        "approvedBy",
+        "interceptBackend",
+    ):
+        assert key not in spec
+    assert sr["metadata"]["name"].startswith("stackrun-pr-")
+
+
 def test_team_yaml_to_cr():
     cr = team_yaml_to_cr(
         {

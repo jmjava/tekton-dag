@@ -179,3 +179,75 @@ def test_list_secret_names_propagates_api_error():
         mp.setattr(k8s_client, "_get_core_api", lambda: api)
         with pytest.raises(ApiException):
             k8s_client.list_secret_names("ns")
+
+
+def test_create_stackrun_returns_metadata_name():
+    from unittest.mock import MagicMock
+
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {
+        "metadata": {"name": "stackrun-pr-abc"},
+    }
+    manifest = {"kind": "StackRun", "metadata": {"name": "stackrun-pr-abc"}}
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(k8s_client, "_get_api", lambda: api)
+        name = k8s_client.create_stackrun(manifest, namespace="n")
+    assert name == "stackrun-pr-abc"
+    kw = api.create_namespaced_custom_object.call_args.kwargs
+    assert kw["group"] == "tektondag.io"
+    assert kw["version"] == "v1alpha1"
+    assert kw["plural"] == "stackruns"
+    assert kw["namespace"] == "n"
+    assert kw["body"] is manifest
+
+
+def test_create_stackrun_api_error_raises():
+    from unittest.mock import MagicMock
+
+    api = MagicMock()
+    api.create_namespaced_custom_object.side_effect = ApiException(status=409, reason="Conflict")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(k8s_client, "_get_api", lambda: api)
+        with pytest.raises(ApiException):
+            k8s_client.create_stackrun({"kind": "StackRun"}, namespace="n")
+
+
+def test_get_stackrun_404_returns_none_and_other_status_raises():
+    from unittest.mock import MagicMock
+
+    api = MagicMock()
+    api.get_namespaced_custom_object.side_effect = ApiException(status=404, reason="Not Found")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(k8s_client, "_get_api", lambda: api)
+        assert k8s_client.get_stackrun("missing", namespace="n") is None
+
+    api.get_namespaced_custom_object.side_effect = ApiException(status=500, reason="Error")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(k8s_client, "_get_api", lambda: api)
+        with pytest.raises(ApiException):
+            k8s_client.get_stackrun("x", namespace="n")
+
+
+def test_list_stackruns_api_error_returns_empty():
+    from unittest.mock import MagicMock
+
+    api = MagicMock()
+    api.list_namespaced_custom_object.side_effect = ApiException(status=403, reason="Forbidden")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(k8s_client, "_get_api", lambda: api)
+        assert k8s_client.list_stackruns(namespace="n") == []
+    kw = api.list_namespaced_custom_object.call_args.kwargs
+    assert kw["plural"] == "stackruns"
+    assert kw["group"] == "tektondag.io"
+
+
+def test_list_teams_error_returns_empty():
+    from unittest.mock import MagicMock
+
+    api = MagicMock()
+    api.list_namespaced_custom_object.side_effect = RuntimeError("no CRD")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(k8s_client, "_get_api", lambda: api)
+        assert k8s_client.list_teams(namespace="n") == []
+    kw = api.list_namespaced_custom_object.call_args.kwargs
+    assert kw["plural"] == "teams"

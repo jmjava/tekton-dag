@@ -184,6 +184,113 @@ func TestOptionsFromStackRunMissingStackRefRequeues(t *testing.T) {
 	}
 }
 
+func TestOptionsFromStackRunModeValidation(t *testing.T) {
+	ns := "tekton-pipelines"
+	s := testScheme(t)
+	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sampleStack(ns)).Build()
+	r := &StackRunReconciler{Client: cl, Scheme: s}
+
+	cases := []struct {
+		name string
+		spec tektondagv1alpha1.StackRunSpec
+	}{
+		{name: "pr missing changedApp and prNumber", spec: tektondagv1alpha1.StackRunSpec{
+			Mode: tektondagv1alpha1.StackRunModePR, StackRef: "stack-one",
+		}},
+		{name: "merge missing changedApp", spec: tektondagv1alpha1.StackRunSpec{
+			Mode: tektondagv1alpha1.StackRunModeMerge, StackRef: "stack-one",
+		}},
+		{name: "promote missing release fields", spec: tektondagv1alpha1.StackRunSpec{
+			Mode: tektondagv1alpha1.StackRunModePromote, StackRef: "stack-one", ChangedApp: "demo-fe",
+		}},
+		{name: "unknown mode", spec: tektondagv1alpha1.StackRunSpec{
+			Mode: "nightly", StackRef: "stack-one", ChangedApp: "demo-fe",
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			run := &tektondagv1alpha1.StackRun{
+				ObjectMeta: metav1.ObjectMeta{Name: "sr-invalid", Namespace: ns},
+				Spec:       tc.spec,
+			}
+			if _, err := r.optionsFromStackRun(context.Background(), run); err == nil {
+				t.Fatal("expected validation error")
+			}
+		})
+	}
+
+	t.Run("missing stackFile and stackRef", func(t *testing.T) {
+		empty := fake.NewClientBuilder().WithScheme(s).Build()
+		emptyReconciler := &StackRunReconciler{Client: empty, Scheme: s}
+		run := &tektondagv1alpha1.StackRun{
+			ObjectMeta: metav1.ObjectMeta{Name: "sr-invalid", Namespace: ns},
+			Spec:       tektondagv1alpha1.StackRunSpec{Mode: tektondagv1alpha1.StackRunModeBootstrap},
+		}
+		if _, err := emptyReconciler.optionsFromStackRun(context.Background(), run); err == nil {
+			t.Fatal("expected validation error")
+		}
+	})
+
+	t.Run("continueFrom skips stackFile requirement", func(t *testing.T) {
+		run := &tektondagv1alpha1.StackRun{
+			ObjectMeta: metav1.ObjectMeta{Name: "sr-continue", Namespace: ns},
+			Spec: tektondagv1alpha1.StackRunSpec{
+				Mode:         tektondagv1alpha1.StackRunModePR,
+				ContinueFrom: "sr-source",
+			},
+		}
+		opt, err := r.optionsFromStackRun(context.Background(), run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opt.ContinueFrom != "sr-source" {
+			t.Fatalf("ContinueFrom=%q", opt.ContinueFrom)
+		}
+	})
+
+	t.Run("pipelineNamespace overrides options namespace", func(t *testing.T) {
+		run := &tektondagv1alpha1.StackRun{
+			ObjectMeta: metav1.ObjectMeta{Name: "sr-ns", Namespace: ns},
+			Spec: tektondagv1alpha1.StackRunSpec{
+				Mode:              tektondagv1alpha1.StackRunModeBootstrap,
+				StackRef:          "stack-one",
+				PipelineNamespace: "pipelines",
+			},
+		}
+		opt, err := r.optionsFromStackRun(context.Background(), run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if opt.Namespace != "pipelines" {
+			t.Fatalf("Namespace=%q, want pipelines", opt.Namespace)
+		}
+		if opt.StackFile != "stacks/stack-one.yaml" {
+			t.Fatalf("StackFile=%q", opt.StackFile)
+		}
+	})
+}
+
+func TestLookupStackBootstrapUsesSoleStack(t *testing.T) {
+	ns := "tekton-pipelines"
+	s := testScheme(t)
+	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sampleStack(ns)).Build()
+	r := &StackRunReconciler{Client: cl, Scheme: s}
+	run := &tektondagv1alpha1.StackRun{
+		ObjectMeta: metav1.ObjectMeta{Name: "sr-boot", Namespace: ns},
+		Spec:       tektondagv1alpha1.StackRunSpec{Mode: tektondagv1alpha1.StackRunModeBootstrap},
+	}
+	st, app, err := r.lookupStack(context.Background(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st == nil || st.Name != "stack-one" {
+		t.Fatalf("stack=%v", st)
+	}
+	if app != "" {
+		t.Fatalf("bootstrap sole-stack lookup should not invent changedApp, got %q", app)
+	}
+}
+
 func TestFindExistingIgnoresOtherNamespace(t *testing.T) {
 	s := testScheme(t)
 	pr := &unstructured.Unstructured{Object: map[string]any{
