@@ -25,9 +25,9 @@ func testScheme(t *testing.T) *runtime.Scheme {
 
 const testNamespace = "tekton-pipelines"
 
-func sampleStack() *tektondagv1alpha1.Stack {
+func sampleStack(ns string) *tektondagv1alpha1.Stack {
 	return &tektondagv1alpha1.Stack{
-		ObjectMeta: metav1.ObjectMeta{Name: "stack-one", Namespace: testNamespace},
+		ObjectMeta: metav1.ObjectMeta{Name: "stack-one", Namespace: ns},
 		Spec: tektondagv1alpha1.StackSpec{
 			Name:      "stack-one",
 			StackFile: "stacks/stack-one.yaml",
@@ -42,7 +42,7 @@ func sampleStack() *tektondagv1alpha1.Stack {
 func TestOptionsFromStackRunReadsPRAnnotation(t *testing.T) {
 	ns := "tekton-pipelines"
 	s := testScheme(t)
-	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sampleStack()).Build()
+	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sampleStack(ns)).Build()
 	r := &StackRunReconciler{Client: cl, Scheme: s}
 	run := &tektondagv1alpha1.StackRun{
 		ObjectMeta: metav1.ObjectMeta{
@@ -73,7 +73,7 @@ func TestOptionsFromStackRunReadsPRAnnotation(t *testing.T) {
 func TestLookupStackByRepoShort(t *testing.T) {
 	ns := "tekton-pipelines"
 	s := testScheme(t)
-	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sampleStack()).Build()
+	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(sampleStack(ns)).Build()
 	r := &StackRunReconciler{Client: cl, Scheme: s}
 	run := &tektondagv1alpha1.StackRun{
 		ObjectMeta: metav1.ObjectMeta{Name: "sr", Namespace: ns},
