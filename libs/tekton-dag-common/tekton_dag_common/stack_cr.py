@@ -52,9 +52,17 @@ def stack_yaml_to_cr(
     stack_file: str = "",
     git_url: str = "",
 ) -> dict[str, Any]:
-    """Build a Stack CR dict from a parsed stacks/*.yaml document."""
-    name = str(doc.get("name") or stack_ref_from_file(stack_file) or "stack")
-    spec: dict[str, Any] = {"name": name, "apps": []}
+    """Build a Stack CR dict from a parsed stacks/*.yaml document.
+
+    metadata.name is the stack file stem so it matches StackRun.spec.stackRef,
+    which the orchestrator derives from the filename (stacks/stack-two-vendor.yaml
+    -> stack-two-vendor). spec.name keeps the YAML ``name`` field when present
+    (stack-two-vendor.yaml still declares name: stack-two).
+    """
+    file_ref = stack_ref_from_file(stack_file)
+    display_name = str(doc.get("name") or file_ref or "stack")
+    name = file_ref or display_name
+    spec: dict[str, Any] = {"name": display_name, "apps": []}
     if stack_file:
         spec["stackFile"] = stack_file
     if git_url:
