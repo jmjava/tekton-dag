@@ -122,7 +122,7 @@ func TestReconcileCreatesPipelineRunAfterLateStackAppears(t *testing.T) {
 	if _, err := r.Reconcile(context.Background(), requestFor(run)); err != nil {
 		t.Fatal(err)
 	}
-	if err := cl.Create(context.Background(), sampleStack()); err != nil {
+	if err := cl.Create(context.Background(), sampleStack(testNamespace)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -170,7 +170,7 @@ func TestReconcileInvalidSpecStillErrors(t *testing.T) {
 
 func TestReconcileStackRefAPIErrorFailsClosed(t *testing.T) {
 	run := prStackRun("stackrun-pr-api-error")
-	r, cl := fakeReconciler(t, []client.Object{run, sampleStack()}, interceptor.Funcs{
+	r, cl := fakeReconciler(t, []client.Object{run, sampleStack(testNamespace)}, interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if _, ok := obj.(*tektondagv1alpha1.Stack); ok {
 				return apierrors.NewInternalError(errString("apiserver unavailable"))
@@ -195,7 +195,7 @@ func TestReconcileAdoptsAlreadyExistsPipelineRunWithMatchingLabel(t *testing.T) 
 	run := prStackRun("stackrun-pr-adopt")
 	existing := pipelineRunObj(run.Name, testNamespace, map[string]string{labelStackRun: run.Name})
 	hidden := true
-	r, cl := fakeReconciler(t, []client.Object{run, sampleStack(), existing}, interceptor.Funcs{
+	r, cl := fakeReconciler(t, []client.Object{run, sampleStack(testNamespace), existing}, interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if hidden && isPipelineRun(obj) && key.Name == run.Name {
 				return apierrors.NewNotFound(schema.GroupResource{Group: "tekton.dev", Resource: "pipelineruns"}, key.Name)
@@ -234,7 +234,7 @@ func TestReconcileAlreadyExistsForeignPipelineRunRequeues(t *testing.T) {
 	run := prStackRun("stackrun-pr-foreign")
 	existing := pipelineRunObj(run.Name, testNamespace, map[string]string{labelStackRun: "someone-else"})
 	hidden := true
-	r, cl := fakeReconciler(t, []client.Object{run, sampleStack(), existing}, interceptor.Funcs{
+	r, cl := fakeReconciler(t, []client.Object{run, sampleStack(testNamespace), existing}, interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if hidden && isPipelineRun(obj) && key.Name == run.Name {
 				return apierrors.NewNotFound(schema.GroupResource{Group: "tekton.dev", Resource: "pipelineruns"}, key.Name)
@@ -271,7 +271,7 @@ func TestReconcileAlreadyExistsForeignPipelineRunRequeues(t *testing.T) {
 
 func TestReconcileAlreadyExistsGetFailureRequeues(t *testing.T) {
 	run := prStackRun("stackrun-pr-get-miss")
-	r, cl := fakeReconciler(t, []client.Object{run, sampleStack()}, interceptor.Funcs{
+	r, cl := fakeReconciler(t, []client.Object{run, sampleStack(testNamespace)}, interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 			if isPipelineRun(obj) && key.Name == run.Name {
 				return apierrors.NewNotFound(schema.GroupResource{Group: "tekton.dev", Resource: "pipelineruns"}, key.Name)
