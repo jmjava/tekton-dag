@@ -141,6 +141,16 @@ def test_injection_status_unknown_app(client):
     assert resp.status_code == 404
 
 
+@patch("k8s_client.list_configmap_names")
+@patch("k8s_client.list_secret_names")
+def test_injection_status_k8s_error_is_503(mock_secrets, mock_cms, client):
+    mock_secrets.side_effect = RuntimeError("rbac denied")
+    resp = client.get("/api/teams/default/apps/demo-fe/injection-status")
+    assert resp.status_code == 503
+    assert "kubernetes lookup failed" in resp.get_json()["error"]
+    mock_cms.assert_not_called()
+
+
 def test_injection_status_unknown_team(client):
     resp = client.get("/api/teams/nosuch/apps/demo-fe/injection-status")
     assert resp.status_code == 404
@@ -261,6 +271,24 @@ def test_patch_stackrun_requires_approved_by(client):
     assert resp.status_code == 400
 
 
+@patch("k8s_client.get_stackrun")
+def test_patch_stackrun_not_found(mock_get, client):
+    mock_get.return_value = None
+    resp = client.patch(
+        "/api/teams/default/stackruns/missing",
+        data=json.dumps({"approvedBy": "alice"}),
+        content_type="application/json",
+    )
+    assert resp.status_code == 404
+
+
+def test_stackrun_and_pipelinerun_reads_unknown_team(client):
+    assert client.get("/api/teams/nosuchteam/stackruns").status_code == 404
+    assert client.get("/api/teams/nosuchteam/stackruns/sr-1").status_code == 404
+    assert client.get("/api/teams/nosuchteam/pipelineruns/run-1").status_code == 404
+    assert client.get("/api/teams/nosuchteam/taskruns").status_code == 404
+
+
 @patch("k8s_client.create_stackrun")
 def test_trigger_promote(mock_create, client):
     mock_create.return_value = "stackrun-promote-xyz"
@@ -333,6 +361,63 @@ def test_list_pipelineruns(mock_list, client):
 
 
 @patch("k8s_client.list_pipelineruns")
+def test_list_pipelineruns_parses_duration_params_and_pipeline_results(mock_list, client):
+    mock_list.return_value = [
+        {
+            "metadata": {"name": "run-2", "namespace": "tekton-pipelines"},
+            "spec": {
+                "pipelineRef": {"name": "stack-pr-test"},
+                "params": [
+                    {"name": "pr-number", "value": "42"},
+                    {"name": "changed-app", "value": "demo-fe"},
+                ],
+            },
+            "status": {
+                "conditions": [{"reason": "Succeeded", "message": "ok"}],
+                "startTime": "2026-01-01T00:00:00Z",
+                "completionTime": "2026-01-01T00:01:30Z",
+                "pipelineResults": [{"name": "test-summary", "value": "12 passed"}],
+            },
+        }
+    ]
+    resp = client.get("/api/teams/default/pipelineruns")
+    assert resp.status_code == 200
+    item = resp.get_json()["items"][0]
+    assert item["durationSeconds"] == 90
+    assert item["prNumber"] == "42"
+    assert item["changedApp"] == "demo-fe"
+    assert item["testSummary"] == "12 passed"
+    assert item["status"] == "Succeeded"
+
+
+@patch("k8s_client.get_pipelinerun")
+@patch("k8s_client.get_stackrun")
+def test_get_stackrun_enriches_duration_and_pending_status(mock_get_sr, mock_get_pr, client):
+    mock_get_sr.return_value = {
+        "metadata": {"name": "sr-abc", "namespace": "tekton-pipelines"},
+        "spec": {"mode": "pr", "stackRef": "stack-one", "pipelineNamespace": "tekton-pipelines"},
+        "status": {"phase": "Pending", "pipelineRunName": "pr-abc", "conditions": [{"reason": "PipelineRunCreated"}]},
+    }
+    mock_get_pr.return_value = {
+        "metadata": {"name": "pr-abc"},
+        "spec": {"pipelineRef": {"name": "stack-pr-test"}, "params": []},
+        "status": {
+            "conditions": [{"reason": "Running"}],
+            "startTime": "2026-01-01T00:00:00Z",
+            "completionTime": "2026-01-01T00:00:45Z",
+            "results": [{"name": "test-summary", "value": "ok"}],
+        },
+    }
+    resp = client.get("/api/teams/default/stackruns/sr-abc")
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["durationSeconds"] == 45
+    assert body["testSummary"] == "ok"
+    assert body["status"] == "Running"
+    mock_get_pr.assert_called_once_with("kind-kind", "tekton-pipelines", "pr-abc")
+
+
+@patch("k8s_client.list_pipelineruns")
 def test_list_pipelineruns_unknown_team(mock_list, client):
     resp = client.get("/api/teams/nosuchteam/pipelineruns")
     assert resp.status_code == 404
@@ -401,6 +486,55 @@ def test_trigger_pr(mock_create, client):
     )
     assert resp.status_code == 200
     assert resp.get_json()["stackrun"] == "stackrun-pr-abc"
+    manifest = mock_create.call_args.args[2]
+    assert manifest["spec"]["mode"] == "pr"
+    assert manifest["spec"]["prNumber"] == 42
+    assert manifest["spec"]["changedApp"] == "demo-fe"
+
+
+@patch("k8s_client.create_stackrun")
+def test_trigger_merge(mock_create, client):
+    mock_create.return_value = "stackrun-merge-xyz"
+    resp = client.post(
+        "/api/teams/default/trigger",
+        data=json.dumps({
+            "pipelineType": "merge",
+            "stack": "stacks/stack-one.yaml",
+            "app": "demo-fe",
+        }),
+        content_type="application/json",
+    )
+    assert resp.status_code == 200
+    manifest = mock_create.call_args.args[2]
+    assert manifest["spec"]["mode"] == "merge"
+    assert manifest["spec"]["changedApp"] == "demo-fe"
+
+
+@patch("k8s_client.create_stackrun")
+def test_trigger_pr_requires_app_and_pr_number(mock_create, client):
+    missing_app = client.post(
+        "/api/teams/default/trigger",
+        data=json.dumps({
+            "pipelineType": "pr",
+            "stack": "stacks/stack-one.yaml",
+            "prNumber": 42,
+        }),
+        content_type="application/json",
+    )
+    missing_pr = client.post(
+        "/api/teams/default/trigger",
+        data=json.dumps({
+            "pipelineType": "pr",
+            "stack": "stacks/stack-one.yaml",
+            "app": "demo-fe",
+        }),
+        content_type="application/json",
+    )
+    assert missing_app.status_code == 400
+    assert "app" in missing_app.get_json()["error"]
+    assert missing_pr.status_code == 400
+    assert "prNumber" in missing_pr.get_json()["error"]
+    mock_create.assert_not_called()
 
 
 @patch("k8s_client.create_stackrun")

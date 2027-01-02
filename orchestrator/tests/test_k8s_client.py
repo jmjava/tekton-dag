@@ -152,6 +152,18 @@ def test_get_secret_data_404():
         assert k8s_client.get_secret_data("missing") is None
 
 
+def test_get_secret_data_non_404_raises():
+    from unittest.mock import MagicMock
+
+    api = MagicMock()
+    api.read_namespaced_secret.side_effect = ApiException(status=403, reason="Forbidden")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(k8s_client, "_get_core_api", lambda: api)
+        with pytest.raises(ApiException) as exc:
+            k8s_client.get_secret_data("github-webhook-secret")
+        assert exc.value.status == 403
+
+
 def test_list_secret_and_configmap_names():
     from unittest.mock import MagicMock
 

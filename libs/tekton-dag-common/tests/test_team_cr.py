@@ -38,3 +38,21 @@ def test_overlay_filter():
     cr = {"spec": {"name": "east", "cluster": "x"}}
     out = overlay_team_configs({}, [cr], team_filter="default")
     assert out == {}
+
+
+def test_team_yaml_to_cr_copies_concurrency_limits():
+    cr = team_yaml_to_cr(
+        {
+            "name": "default",
+            "maxConcurrentRuns": "3",
+            "maxParallelBuilds": 8,
+            "interceptBackend": "mirrord",
+        },
+        team_dir_name="default",
+    )
+    assert cr["spec"]["maxConcurrentRuns"] == 3
+    assert cr["spec"]["maxParallelBuilds"] == 8
+    assert cr["spec"]["interceptBackend"] == "mirrord"
+    cfg = cr_to_team_config(cr)
+    assert cfg["maxConcurrentRuns"] == 3
+    assert cfg["interceptBackend"] == "mirrord"
