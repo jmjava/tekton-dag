@@ -5,6 +5,7 @@ from tekton_dag_common.baggage_contract import (
     doctor_stack,
     emit_env,
     find_app,
+    first_downstream_name,
     incoming_session,
     infer_role,
     load_stack_yaml,
@@ -12,6 +13,7 @@ from tekton_dag_common.baggage_contract import (
     merge_baggage,
     outgoing_session,
     parse_baggage,
+    propagation_inject_enabled,
     serialize_baggage,
     stack_propagation,
 )
@@ -143,3 +145,37 @@ def test_originator_must_not_overwrite_incoming_pr_header():
     """The override for a container in the stack is the incoming value."""
     assert incoming_session("originator", header="pr-42", session_value="local-debug") == "pr-42"
     assert outgoing_session("originator", "pr-42", "local-debug") == "pr-42"
+
+
+def test_propagation_inject_enabled_parses_string_flags():
+    assert propagation_inject_enabled({}) is True
+    assert propagation_inject_enabled({"propagation": {"enabled": False}}) is False
+    for raw in ("false", "0", "no", "off", "OFF"):
+        assert propagation_inject_enabled({"propagation": {"enabled": raw}}) is False, raw
+    for raw in ("true", "1", "yes"):
+        assert propagation_inject_enabled({"propagation": {"enabled": raw}}) is True, raw
+
+
+def test_doctor_stack_rejects_invalid_propagation_role():
+    report = doctor_stack(
+        {
+            "name": "broken",
+            "apps": [
+                {
+                    "name": "fe",
+                    "role": "frontend",
+                    "downstream": ["api"],
+                    "propagation-role": "sidecar",
+                }
+            ],
+        }
+    )
+    assert report["ok"] is False
+    assert any("invalid propagation-role" in err for err in report["errors"])
+
+
+def test_first_downstream_name_accepts_string_or_list():
+    assert first_downstream_name({"downstream": " demo-api "}) == "demo-api"
+    assert first_downstream_name({"downstream": ["demo-api", "other"]}) == "demo-api"
+    assert first_downstream_name({"downstream": []}) is None
+    assert first_downstream_name({}) is None

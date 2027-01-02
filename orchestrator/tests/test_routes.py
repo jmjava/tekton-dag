@@ -550,6 +550,45 @@ def test_api_run_promote_requires_fields(mock_create, client):
 
 
 @patch("routes.k8s_client.create_stackrun")
+def test_api_run_promote_requires_changed_app(mock_create, client):
+    rv = client.post(
+        "/api/run",
+        data=json.dumps(
+            {
+                "mode": "promote",
+                "release_version": "0.1.0",
+                "target_environment": "staging",
+            }
+        ),
+        content_type="application/json",
+    )
+    assert rv.status_code == 400
+    assert "changed_app" in rv.get_json()["error"]
+    mock_create.assert_not_called()
+
+
+@patch("routes.k8s_client.create_stackrun")
+def test_api_run_invalid_max_retries_falls_back_to_config(mock_create, client, flask_app):
+    mock_create.return_value = "stackrun-pr-retries"
+    flask_app.config["MAX_RETRIES"] = 2
+    rv = client.post(
+        "/api/run",
+        data=json.dumps(
+            {
+                "mode": "pr",
+                "changed_app": "demo-fe",
+                "pr_number": 7,
+                "max_retries": "nope",
+            }
+        ),
+        content_type="application/json",
+    )
+    assert rv.status_code == 200, rv.get_json()
+    spec = _created_spec(mock_create)
+    assert spec["maxRetries"] == 2
+
+
+@patch("routes.k8s_client.create_stackrun")
 def test_api_run_promote_without_approved_by_is_pending_approval(mock_create, client):
     """require_approval without approved_by creates a StackRun; operator waits."""
     mock_create.return_value = "stackrun-promote-wait"

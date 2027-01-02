@@ -26,6 +26,16 @@ def test_classify_oom_not_retryable():
     assert result["retryable"] is False
 
 
+def test_classify_sigterm_retryable_sigint_unknown():
+    term = classify_failure(exit_code=143)
+    assert term["category"] == "unknown"
+    assert term["retryable"] is True
+    interrupt = classify_failure(exit_code=130)
+    assert interrupt["retryable"] is True
+    assert should_retry(exit_code=143, attempt=0, max_retries=2) is True
+    assert should_retry(exit_code=137, attempt=0, max_retries=2) is False
+
+
 def test_classify_test_failure_not_retryable():
     result = classify_failure(message="Newman run failed: 3 assertions")
     assert result["category"] == "application"
